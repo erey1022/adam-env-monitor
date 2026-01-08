@@ -1,103 +1,205 @@
 package main
 
 import (
+	//"encoding/json"
 	"fmt"
 	"log"
+	"net/http"
+	"sync"
 	"time"
 
-	// 請確認這裡的 module 名稱與您的 go.mod 一致
+	"github.com/gorilla/websocket"
+	
+	// 請依據您的專案名稱修改路徑
 	"project/adam"
 )
 
+// ==========================================
+// 資料結構定義
+// ==========================================
+
+// Payload 傳送給網頁的完整資料包
+type Payload struct {
+	Type      	string         	`json:"type"` // "update" or "error"
+	Timestamp 	string         	`json:"timestamp"`
+	Data6015  	[]adam.Data6015 `json:"data_6015"`
+	Data6024  	*adam.Data6024  `json:"data_6024"`
+	Status6015 	bool		  	`json:"status_6015"`
+	Status6024 	bool		  	`json:"status_6024"`
+}
+
+// Command 接收網頁傳來的指令
+type Command struct {
+	Action string  `json:"action"` // e.g., "set_ao"
+	Value  float64 `json:"value"`
+}
+
+// ==========================================
+// 全域變數與鎖
+// ==========================================
+
+var (
+	// WebSocket 升級器
+	upgrader = websocket.Upgrader{
+		CheckOrigin: func(r *http.Request) bool { return true },
+	}
+
+	// 連線池 (管理所有連線的瀏覽器)
+	clients   = make(map[*websocket.Conn]bool)
+	clientsMu sync.Mutex
+
+	// Modbus 客戶端 (全域以便不同 Func 存取)
+	client15 *adam.Client
+	client24 *adam.Client
+
+	// 互斥鎖：保護 ADAM-6024，避免同時「讀取迴圈」與「寫入指令」衝突
+	mu6024 sync.Mutex
+)
+
+// ==========================================
+// WebSocket 處理邏輯
+// ==========================================
+
+func handleWebSocket(w http.ResponseWriter, r *http.Request) {
+	// 升級 HTTP 連線為 WebSocket
+	ws, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		log.Printf("WebSocket 升級失敗: %v", err)
+		return
+	}
+	defer ws.Close()
+
+	// 加入連線池
+	clientsMu.Lock()
+	clients[ws] = true
+	clientsMu.Unlock()
+
+	log.Println("新用戶端已連線")
+
+	// 監聽來自網頁的訊息 (寫入指令)
+	for {
+		var cmd Command
+		// 讀取 JSON
+		err := ws.ReadJSON(&cmd)
+		if err != nil {
+			//log.Printf("用戶端斷線: %v", err)
+			clientsMu.Lock()
+			delete(clients, ws)
+			clientsMu.Unlock()
+			break
+		}
+
+		// 處理指令
+		if cmd.Action == "set_ao" {
+			handleWriteCommand(cmd.Value)
+		}
+	}
+}
+
+// 處理寫入指令
+func handleWriteCommand(angle float64) {
+	//fmt.Printf("收到寫入指令: 設定 AO0 為 %.2f 度\n", angle)
+
+	// 加鎖，確保此時沒有人在讀取 6024
+	mu6024.Lock()
+	defer mu6024.Unlock()
+
+	if client24 != nil {
+		err := client24.WriteAO0Angle(angle)
+		if err != nil {
+			//log.Printf("寫入失敗: %v", err)
+		} else {
+			//log.Println("寫入成功")
+		}
+	}
+}
+
+// 推播資料給所有連線者
+func broadcast(payload Payload) {
+	clientsMu.Lock()
+	defer clientsMu.Unlock()
+
+	for client := range clients {
+		err := client.WriteJSON(payload)
+		if err != nil {
+			//log.Printf("推播錯誤，移除客戶端: %v", err)
+			client.Close()
+			delete(clients, client)
+		}
+	}
+}
+
+// ==========================================
+// 主程式
+// ==========================================
+
 func main() {
-	// ==========================================
-	// 1. 設定與連線
-	// ==========================================
-	
-	// 設定 ADAM-6015
+	// 1. Modbus 連線初始化
 	ip6015 := "192.168.3.50" // 請修改為實際 IP
-	client15 := adam.NewClient(ip6015, 502)
-	if err := client15.Connect(); err != nil {
-		log.Printf("ADAM-6015 連線失敗: %v", err)
-	} else {
-		fmt.Printf("ADAM-6015 (%s) 連線成功\n", ip6015)
-		defer client15.Close()
-	}
-
-	// 設定 ADAM-6024
 	ip6024 := "192.168.3.51" // 請修改為實際 IP
-	client24 := adam.NewClient(ip6024, 502)
+
+	client15 = adam.NewClient(ip6015, 502)
+	client24 = adam.NewClient(ip6024, 502)
+
+	// 嘗試連線 (不強制退出，讓程式繼續跑 Web Server)
+	if err := client15.Connect(); err != nil {
+		//log.Printf("ADAM-6015 連線失敗: %v", err)
+	}
 	if err := client24.Connect(); err != nil {
-		log.Printf("ADAM-6024 連線失敗: %v", err)
-	} else {
-		fmt.Printf("ADAM-6024 (%s) 連線成功\n", ip6024)
-		defer client24.Close()
+		//log.Printf("ADAM-6024 連線失敗: %v", err)
 	}
+	defer client15.Close()
+	defer client24.Close()
 
-	// ==========================================
-	// 2. 初始化動作 (寫入 AO)
-	// ==========================================
-	// 程式啟動時，將 6024 的 AO0 設為 45 度
-	fmt.Println("正在初始化 ADAM-6024 AO0 為 45.0 度...")
-	if err := client24.WriteAO0Angle(45.0); err != nil {
-		log.Printf("寫入 AO 失敗: %v", err)
-	} else {
-		fmt.Println("AO 寫入成功")
-	}
+	// 2. 啟動背景輪詢 (Polling) Goroutine
+	go func() {
+		ticker := time.NewTicker(1000 * time.Millisecond)
+		defer ticker.Stop()
 
-	// ==========================================
-	// 3. 主迴圈 (讀取與邏輯判斷)
-	// ==========================================
-	ticker := time.NewTicker(1 * time.Second)
-	defer ticker.Stop()
-
-	for range ticker.C {
-		fmt.Printf("\n====== 讀取時間: %s ======\n", time.Now().Format("15:04:05"))
-
-		// --- 處理 ADAM-6015 (溫度) ---
-		fmt.Println(">> ADAM-6015 (Temperature):")
-		data15, err := client15.ReadTemperatures()
-		if err != nil {
-			fmt.Printf("   讀取錯誤: %v\n", err)
-		} else {
-			for _, ch := range data15 {
-				if ch.IsBurnout {
-					fmt.Printf("   Ch%d: Disconnected\n", ch.ID)
-				} else {
-					fmt.Printf("   Ch%d: %.2f °C\n", ch.ID, ch.Temperature)
-				}
+		for range ticker.C {
+			payload := Payload{
+				Type:      "update",
+				Timestamp: time.Now().Format("15:04:05"),
 			}
+
+			// 讀取 6015
+			if data15, err := client15.ReadTemperatures(); err == nil {
+				payload.Data6015 = data15
+				payload.Status6015 = true
+			} else {
+				payload.Status6015 = false
+				//log.Printf("6015 讀取錯誤: %v", err)
+			}
+
+			// 讀取 6024 (需加鎖)
+			mu6024.Lock()
+			if data24, err := client24.Read6024Data(); err == nil {
+				payload.Data6024 = data24
+				payload.Status6024 = true
+			} else {
+				payload.Status6024 = false
+				//log.Printf("6024 讀取錯誤: %v", err)
+			}
+			mu6024.Unlock()
+
+			// 發送給網頁
+			broadcast(payload)
 		}
+	}()
 
-		// --- 處理 ADAM-6024 (通用 I/O) ---
-		fmt.Println(">> ADAM-6024 (Pressure/Angle):")
-		data24, err := client24.Read6024Data()
-		if err != nil {
-			fmt.Printf("   讀取錯誤: %v\n", err)
-		} else {
-			// AI0
-			if data24.AI0Status == "Disconnected" {
-				fmt.Printf("   AI0: Disconnected (Raw: %d)\n", data24.AI0Raw)
-			} else {
-				fmt.Printf("   AI0: %.2f Pa (Status: %s)\n", data24.AI0Pressure, data24.AI0Status)
-			}
+	// 3. 設定 HTTP 路由
+	// 負責提供 HTML 頁面
+	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, "index.html")
+	})
 
-			// AI1
-			if data24.AI1Status == "Disconnected" {
-				fmt.Printf("   AI1: Disconnected (Raw: %d)\n", data24.AI1Raw)
-			} else {
-				fmt.Printf("   AI1: %.2f Pa (Status: %s)\n", data24.AI1Pressure, data24.AI1Status)
-			}
+	// 負責 WebSocket 連線
+	http.HandleFunc("/ws", handleWebSocket)
 
-			// AI2
-			if data24.AI2Status == "Disconnected" {
-				fmt.Printf("   AI2: Disconnected (Raw: %d)\n", data24.AI2Raw)
-			} else {
-				fmt.Printf("   AI2: %.2f° (Status: %s)\n", data24.AI2Angle, data24.AI2Status)
-			}
-
-			// AO0 回讀
-			fmt.Printf("   AO0: %.2f° (Raw: %d)\n", data24.AO0Angle, data24.AO0Raw)
-		}
+	// 4. 啟動 Web Server
+	port := ":8080"
+	fmt.Printf("網頁伺服器啟動中 http://localhost%s\n", port)
+	if err := http.ListenAndServe(port, nil); err != nil {
+		log.Fatal("ListenAndServe:", err)
 	}
 }

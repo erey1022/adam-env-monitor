@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ADAM I/O 監控儀表板</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f4f9; margin: 0; padding: 20px; }
+        .container { max-width: 900px; margin: 0 auto; }
+        
+        /* Header 樣式調整 */
+        .header { background: white; padding: 15px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; }
+        .header h1 { margin: 0; font-size: 1.5em; color: #333; }
+        
+        .status-group { display: flex; gap: 10px; align-items: center; }
+        .status-badge { padding: 5px 12px; border-radius: 15px; color: white; font-size: 0.85em; font-weight: bold; display: inline-block; min-width: 60px; text-align: center;}
+        .connected { background-color: #28a745; }   /* 綠色 */
+        .disconnected { background-color: #dc3545; } /* 紅色 */
+        .system { background-color: #6c757d; }       /* 灰色 (系統狀態) */
+
+        .card { background: white; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); padding: 20px; margin-bottom: 20px; }
+        h2 { border-bottom: 2px solid #007bff; padding-bottom: 10px; color: #333; margin-top: 0; }
+        
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { text-align: left; padding: 12px; border-bottom: 1px solid #ddd; }
+        th { background-color: #f8f9fa; }
+        
+        .alert { color: red; font-weight: bold; }
+        .normal { color: green; }
+
+        .control-panel { display: flex; gap: 10px; align-items: center; background: #e9ecef; padding: 15px; border-radius: 5px; }
+        input[type="number"] { padding: 8px; border: 1px solid #ccc; border-radius: 4px; width: 100px; }
+        button { padding: 8px 15px; background-color: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        button:hover { background-color: #0056b3; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="header">
+        <h1>ADAM 監控系統</h1>
+        <div class="status-group">
+            <div>系統: <span id="ws-status" class="status-badge system">連線中...</span></div>
+            <div>6015: <span id="status-6015" class="status-badge disconnected">Offline</span></div>
+            <div>6024: <span id="status-6024" class="status-badge disconnected">Offline</span></div>
+            <div style="font-size: 0.8em; color: #666; margin-left: 10px;">更新: <span id="update-time">--:--:--</span></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>ADAM-6015 (溫度感測)</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>通道</th>
+                    <th>溫度 (°C)</th>
+                    <th>斷線偵測</th>
+                </tr>
+            </thead>
+            <tbody id="table-6015">
+                </tbody>
+        </table>
+    </div>
+
+    <div class="card">
+        <h2>ADAM-6024 (通用 I/O)</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>類型</th>
+                    <th>原始值</th>
+                    <th>換算值</th>
+                    <th>狀態</th>
+                </tr>
+            </thead>
+            <tbody id="table-6024">
+                <tr>
+                    <td>AI-0 (壓力)</td>
+                    <td id="ai0-raw">-</td>
+                    <td id="ai0-val">-</td>
+                    <td id="ai0-status">-</td>
+                </tr>
+                <tr>
+                    <td>AI-1 (壓力)</td>
+                    <td id="ai1-raw">-</td>
+                    <td id="ai1-val">-</td>
+                    <td id="ai1-status">-</td>
+                </tr>
+                <tr>
+                    <td>AI-2 (角度)</td>
+                    <td id="ai2-raw">-</td>
+                    <td id="ai2-val">-</td>
+                    <td id="ai2-status">-</td>
+                </tr>
+                <tr>
+                    <td>AO-0 (回讀)</td>
+                    <td id="ao0-raw">-</td>
+                    <td id="ao0-val">-</td>
+                    <td>Normal</td>
+                </tr>
+            </tbody>
+        </table>
+
+        <div style="margin-top: 20px;">
+            <h3>AO-0 控制</h3>
+            <div class="control-panel">
+                <label>設定角度 (0~90°): </label>
+                <input type="number" id="ao-input" min="0" max="90" step="0.1" placeholder="45.0">
+                <button onclick="sendAO()">寫入</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let ws;
+    const wsStatusElem = document.getElementById("ws-status");
+    const status6015Elem = document.getElementById("status-6015");
+    const status6024Elem = document.getElementById("status-6024");
+
+    function connect() {
+        ws = new WebSocket("ws://" + window.location.host + "/ws");
+
+        ws.onopen = function() {
+            wsStatusElem.textContent = "Online";
+            wsStatusElem.className = "status-badge connected";
+        };
+
+        ws.onmessage = function(event) {
+            const msg = JSON.parse(event.data);
+            if (msg.type === "update") {
+                updateUI(msg);
+            }
+        };
+
+        ws.onclose = function() {
+            wsStatusElem.textContent = "Offline";
+            wsStatusElem.className = "status-badge disconnected";
+            
+            // 系統斷線時，設備也顯示離線
+            updateDeviceStatus(status6015Elem, false);
+            updateDeviceStatus(status6024Elem, false);
+            
+            setTimeout(connect, 2000);
+        };
+    }
+
+    function updateDeviceStatus(element, isOnline) {
+        if (isOnline) {
+            element.textContent = "Online";
+            element.className = "status-badge connected";
+        } else {
+            element.textContent = "Offline";
+            element.className = "status-badge disconnected";
+        }
+    }
+
+    function updateUI(data) {
+        document.getElementById("update-time").textContent = data.timestamp;
+
+        // 更新 Header 的設備連線燈號
+        updateDeviceStatus(status6015Elem, data.status_6015);
+        updateDeviceStatus(status6024Elem, data.status_6024);
+
+        // 1. 更新 6015 表格 (只有在連線時更新，或者顯示斷線狀態)
+        const tbody15 = document.getElementById("table-6015");
+        tbody15.innerHTML = ""; 
+        if (data.status_6015 && data.data_6015) {
+            data.data_6015.forEach(ch => {
+                let statusClass = ch.IsBurnout ? "alert" : "normal";
+                let statusText = ch.IsBurnout ? "Open Loop" : "Normal";
+                let tempText = ch.IsBurnout ? "--" : ch.Temperature.toFixed(2);
+                
+                let row = `<tr>
+                    <td>Ch ${ch.ID + 1}</td>
+                    <td>${tempText}</td>
+                    <td class="${statusClass}">${statusText}</td>
+                </tr>`;
+                tbody15.innerHTML += row;
+            });
+        } else {
+            tbody15.innerHTML = `<tr><td colspan="3" style="text-align:center; color:red;">設備連線中斷</td></tr>`;
+        }
+
+        // 2. 更新 6024 數值
+        if (data.status_6024 && data.data_6024) {
+            const d = data.data_6024;
+            const updateRow = (prefix, raw, val, status, unit) => {
+                document.getElementById(prefix + "-raw").textContent = raw;
+                document.getElementById(prefix + "-val").textContent = val.toFixed(2) + " " + unit;
+                const stElem = document.getElementById(prefix + "-status");
+                stElem.textContent = status;
+                stElem.className = (status === "Disconnected") ? "alert" : "normal";
+            };
+
+            updateRow("ai0", d.AI0Raw, d.AI0Pressure, d.AI0Status, "Pa");
+            updateRow("ai1", d.AI1Raw, d.AI1Pressure, d.AI1Status, "Pa");
+            updateRow("ai2", d.AI2Raw, d.AI2Angle, d.AI2Status, "°");
+            
+            document.getElementById("ao0-raw").textContent = d.AO0Raw;
+            document.getElementById("ao0-val").textContent = d.AO0Angle.toFixed(2) + "°";
+        } else {
+            // 清空或顯示斷線
+            ["ai0", "ai1", "ai2", "ao0"].forEach(prefix => {
+                document.getElementById(prefix + "-val").textContent = "--";
+            });
+        }
+    }
+
+    function sendAO() {
+        const input = document.getElementById("ao-input");
+        const val = parseFloat(input.value);
+        if (isNaN(val) || val < 0 || val > 90) {
+            alert("請輸入有效角度");
+            return;
+        }
+        ws.send(JSON.stringify({ action: "set_ao", value: val }));
+    }
+
+    connect();
+</script>
+
+</body>
+</html>
