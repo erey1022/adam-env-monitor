@@ -5,57 +5,99 @@ import (
 	"log"
 	"time"
 
-	// 引入剛剛建立的 package，路徑請依照您的 go.mod 設定調整
-	// 假設您的 go.mod module 名稱是 "myproject"
+	// 請確認這裡的 module 名稱與您的 go.mod 一致
 	"project/adam"
 )
 
 func main() {
-	// --- 設定 ADAM-6015 連線資訊 ---
-	// 請將此處 IP 修改為您實際設備的 IP
-	deviceIP := "192.168.3.50"
-	devicePort := 502
-
-	fmt.Printf("正在連線至 ADAM-6015 (%s)...\n", deviceIP)
-
-	// 初始化 Client
-	client := adam.NewClient(deviceIP, devicePort)
-
-	// 建立連線
-	if err := client.Connect(); err != nil {
-		log.Fatalf("無法連線至設備: %v", err)
+	// ==========================================
+	// 1. 設定與連線
+	// ==========================================
+	
+	// 設定 ADAM-6015
+	ip6015 := "192.168.3.50" // 請修改為實際 IP
+	client15 := adam.NewClient(ip6015, 502)
+	if err := client15.Connect(); err != nil {
+		log.Printf("ADAM-6015 連線失敗: %v", err)
+	} else {
+		fmt.Printf("ADAM-6015 (%s) 連線成功\n", ip6015)
+		defer client15.Close()
 	}
-	defer client.Close()
 
-	// 為了持續監控，這裡使用一個無窮迴圈，每秒讀取一次
-	// 如果只需要讀一次，可以移除 for 迴圈
-	for {
-		fmt.Println("--------------------------------")
-		fmt.Printf("讀取時間: %s\n", time.Now().Format("15:04:05"))
+	// 設定 ADAM-6024
+	ip6024 := "192.168.3.51" // 請修改為實際 IP
+	client24 := adam.NewClient(ip6024, 502)
+	if err := client24.Connect(); err != nil {
+		log.Printf("ADAM-6024 連線失敗: %v", err)
+	} else {
+		fmt.Printf("ADAM-6024 (%s) 連線成功\n", ip6024)
+		defer client24.Close()
+	}
 
-		// 呼叫我們寫好的 Func 讀取資料
-		data, err := client.ReadTemperatures()
+	// ==========================================
+	// 2. 初始化動作 (寫入 AO)
+	// ==========================================
+	// 程式啟動時，將 6024 的 AO0 設為 45 度
+	fmt.Println("正在初始化 ADAM-6024 AO0 為 45.0 度...")
+	if err := client24.WriteAO0Angle(45.0); err != nil {
+		log.Printf("寫入 AO 失敗: %v", err)
+	} else {
+		fmt.Println("AO 寫入成功")
+	}
+
+	// ==========================================
+	// 3. 主迴圈 (讀取與邏輯判斷)
+	// ==========================================
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+
+	for range ticker.C {
+		fmt.Printf("\n====== 讀取時間: %s ======\n", time.Now().Format("15:04:05"))
+
+		// --- 處理 ADAM-6015 (溫度) ---
+		fmt.Println(">> ADAM-6015 (Temperature):")
+		data15, err := client15.ReadTemperatures()
 		if err != nil {
-			log.Printf("讀取錯誤: %v", err)
-			time.Sleep(2 * time.Second)
-			continue
-		}
-
-		// --- 主程式邏輯判斷 ---
-		for _, ch := range data {
-			// 通道顯示名稱 (Ch1 ~ Ch4)
-			displayCh := ch.ID + 1
-
-			// 邏輯判斷：如果斷線，輸出 Disconnected
-			if ch.IsBurnout {
-				fmt.Printf("Ch %d: Disconnected (Sensor Open)\n", displayCh)
-			} else {
-				// 正常連線，輸出溫度值 (取小數點後2位)
-				fmt.Printf("Ch %d: %.2f °C\n", displayCh, ch.Temperature)
+			fmt.Printf("   讀取錯誤: %v\n", err)
+		} else {
+			for _, ch := range data15 {
+				if ch.IsBurnout {
+					fmt.Printf("   Ch%d: Disconnected\n", ch.ID)
+				} else {
+					fmt.Printf("   Ch%d: %.2f °C\n", ch.ID, ch.Temperature)
+				}
 			}
 		}
 
-		// 休眠 1 秒後再次讀取
-		time.Sleep(100 * time.Millisecond)
+		// --- 處理 ADAM-6024 (通用 I/O) ---
+		fmt.Println(">> ADAM-6024 (Pressure/Angle):")
+		data24, err := client24.Read6024Data()
+		if err != nil {
+			fmt.Printf("   讀取錯誤: %v\n", err)
+		} else {
+			// AI0
+			if data24.AI0Status == "Disconnected" {
+				fmt.Printf("   AI0: Disconnected (Raw: %d)\n", data24.AI0Raw)
+			} else {
+				fmt.Printf("   AI0: %.2f Pa (Status: %s)\n", data24.AI0Pressure, data24.AI0Status)
+			}
+
+			// AI1
+			if data24.AI1Status == "Disconnected" {
+				fmt.Printf("   AI1: Disconnected (Raw: %d)\n", data24.AI1Raw)
+			} else {
+				fmt.Printf("   AI1: %.2f Pa (Status: %s)\n", data24.AI1Pressure, data24.AI1Status)
+			}
+
+			// AI2
+			if data24.AI2Status == "Disconnected" {
+				fmt.Printf("   AI2: Disconnected (Raw: %d)\n", data24.AI2Raw)
+			} else {
+				fmt.Printf("   AI2: %.2f° (Status: %s)\n", data24.AI2Angle, data24.AI2Status)
+			}
+
+			// AO0 回讀
+			fmt.Printf("   AO0: %.2f° (Raw: %d)\n", data24.AO0Angle, data24.AO0Raw)
+		}
 	}
 }
