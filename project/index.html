@@ -3,221 +3,344 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ADAM I/O 監控儀表板</title>
+    <title>ADAM & 感測器整合監控系統</title>
     <style>
-        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f4f9; margin: 0; padding: 20px; }
-        .container { max-width: 900px; margin: 0 auto; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f4f4f9; padding: 20px; color: #333; }
+        .container { max-width: 1200px; margin: 0 auto; }
         
-        /* Header 樣式調整 */
-        .header { background: white; padding: 15px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; }
-        .header h1 { margin: 0; font-size: 1.5em; color: #333; }
+        /* Header */
+        .header { background: white; padding: 15px 20px; border-radius: 8px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 5px rgba(0,0,0,0.1); flex-wrap: wrap; gap: 10px; }
+        .header h1 { margin: 0; font-size: 1.5em; color: #2c3e50; }
+        .status-group { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        .status-item { display: flex; align-items: center; gap: 5px; font-size: 0.9em; background: #f8f9fa; padding: 3px 8px; border-radius: 15px; border: 1px solid #eee; }
+        .status-badge { padding: 4px 10px; border-radius: 12px; color: white; font-size: 0.8em; font-weight: bold; min-width: 45px; text-align: center; }
+        .connected { background: #28a745; }
+        .disconnected { background: #dc3545; }
         
-        .status-group { display: flex; gap: 10px; align-items: center; }
-        .status-badge { padding: 5px 12px; border-radius: 15px; color: white; font-size: 0.85em; font-weight: bold; display: inline-block; min-width: 60px; text-align: center;}
-        .connected { background-color: #28a745; }   /* 綠色 */
-        .disconnected { background-color: #dc3545; } /* 紅色 */
-        .system { background-color: #6c757d; }       /* 灰色 (系統狀態) */
-
-        .card { background: white; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); padding: 20px; margin-bottom: 20px; }
-        h2 { border-bottom: 2px solid #007bff; padding-bottom: 10px; color: #333; margin-top: 0; }
+        /* Card Grid Layout */
+        .card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(350px, 1fr)); gap: 20px; }
+        .card { background: white; border-radius: 8px; padding: 20px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); display: flex; flex-direction: column; }
+        .full-width { grid-column: 1 / -1; } 
         
-        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
-        th, td { text-align: left; padding: 12px; border-bottom: 1px solid #ddd; }
-        th { background-color: #f8f9fa; }
+        h2 { border-bottom: 2px solid #007bff; padding-bottom: 10px; margin-top: 0; font-size: 1.2em; color: #444; }
         
-        .alert { color: red; font-weight: bold; }
-        .normal { color: green; }
-
-        .control-panel { display: flex; gap: 10px; align-items: center; background: #e9ecef; padding: 15px; border-radius: 5px; }
-        input[type="number"] { padding: 8px; border: 1px solid #ccc; border-radius: 4px; width: 100px; }
-        button { padding: 8px 15px; background-color: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        /* Table Styles */
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.95em; }
+        th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #eee; vertical-align: middle; }
+        th { background: #f8f9fa; color: #555; font-weight: 600; }
+        tr:last-child td { border-bottom: none; }
+        
+        /* Specific Styles */
+        .value-text { font-size: 1.1em; font-weight: bold; color: #007bff; }
+        .unit { font-size: 0.85em; color: #666; margin-left: 2px; }
+        
+        /* Controls */
+        .input-group { display: flex; gap: 5px; align-items: center; }
+        input[type="number"] { padding: 5px; border: 1px solid #ccc; border-radius: 4px; width: 70px; }
+        button { padding: 5px 12px; background-color: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 0.9em; transition: background 0.2s; }
         button:hover { background-color: #0056b3; }
+        
+        /* Switch Toggle */
+        .switch { position: relative; display: inline-block; width: 40px; height: 20px; vertical-align: middle; }
+        .switch input { opacity: 0; width: 0; height: 0; }
+        .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #ccc; transition: .4s; border-radius: 20px; }
+        .slider:before { position: absolute; content: ""; height: 16px; width: 16px; left: 2px; bottom: 2px; background-color: white; transition: .4s; border-radius: 50%; }
+        input:checked + .slider { background-color: #2196F3; }
+        input:checked + .slider:before { transform: translateX(20px); }
+        
+        /* LED Indicator */
+        .led { height: 12px; width: 12px; border-radius: 50%; display: inline-block; background-color: #bbb; border: 1px solid #999; }
+        .led.on { background-color: #28a745; box-shadow: 0 0 5px #28a745; border-color: #1e7e34; }
+        
+        /* Layout Helpers */
+        .flex-row { display: flex; gap: 20px; flex-wrap: wrap; }
+        .flex-col { flex: 1; min-width: 300px; }
     </style>
 </head>
 <body>
 
 <div class="container">
     <div class="header">
-        <h1>ADAM 監控系統</h1>
+        <h1>ADAM & 環控整合系統</h1>
         <div class="status-group">
-            <div>系統: <span id="ws-status" class="status-badge system">連線中...</span></div>
-            <div>6015: <span id="status-6015" class="status-badge disconnected">Offline</span></div>
-            <div>6024: <span id="status-6024" class="status-badge disconnected">Offline</span></div>
-            <div style="font-size: 0.8em; color: #666; margin-left: 10px;">更新: <span id="update-time">--:--:--</span></div>
+            <div class="status-item">6015 <span id="st-6015" class="status-badge disconnected">Off</span></div>
+            <div class="status-item">6024 <span id="st-6024" class="status-badge disconnected">Off</span></div>
+            <div class="status-item">6052 <span id="st-6052" class="status-badge disconnected">Off</span></div>
+            <div class="status-item">7088 <span id="st-7088" class="status-badge disconnected">Off</span></div>
+            <div class="status-item">THS17 <span id="st-ths17" class="status-badge disconnected">Off</span></div>
+            <div class="status-item">EPT1 <span id="st-ept1" class="status-badge disconnected">Off</span></div>
+            <div style="font-size: 0.85em; color: #666; margin-left: 10px;">最後更新: <span id="time">--:--:--</span></div>
         </div>
     </div>
 
-    <div class="card">
-        <h2>ADAM-6015 (溫度感測)</h2>
-        <table>
-            <thead>
-                <tr>
-                    <th>通道</th>
-                    <th>溫度 (°C)</th>
-                    <th>斷線偵測</th>
-                </tr>
-            </thead>
-            <tbody id="table-6015">
+    <div class="card-grid">
+        <div class="card">
+            <h2>ADAM-6015 (RTD 溫度)</h2>
+            <table>
+                <thead><tr><th>通道</th><th>溫度</th><th>狀態</th></tr></thead>
+                <tbody id="tb-6015"></tbody>
+            </table>
+        </div>
+
+        <div class="card">
+            <h2>THS17 (環境感測)</h2>
+            <table>
+                <thead><tr><th>項目</th><th>數值</th></tr></thead>
+                <tbody id="tb-ths17">
+                    <tr><td>環境溫度</td><td><span class="value-text" id="ths-temp">-</span> <span class="unit">°C</span></td></tr>
+                    <tr><td>相對濕度</td><td><span class="value-text" id="ths-humi">-</span> <span class="unit">%RH</span></td></tr>
                 </tbody>
-        </table>
-    </div>
+            </table>
+        </div>
 
-    <div class="card">
-        <h2>ADAM-6024 (通用 I/O)</h2>
-        <table>
-            <thead>
-                <tr>
-                    <th>類型</th>
-                    <th>原始值</th>
-                    <th>換算值</th>
-                    <th>狀態</th>
-                </tr>
-            </thead>
-            <tbody id="table-6024">
-                <tr>
-                    <td>AI-0 (壓力)</td>
-                    <td id="ai0-raw">-</td>
-                    <td id="ai0-val">-</td>
-                    <td id="ai0-status">-</td>
-                </tr>
-                <tr>
-                    <td>AI-1 (壓力)</td>
-                    <td id="ai1-raw">-</td>
-                    <td id="ai1-val">-</td>
-                    <td id="ai1-status">-</td>
-                </tr>
-                <tr>
-                    <td>AI-2 (角度)</td>
-                    <td id="ai2-raw">-</td>
-                    <td id="ai2-val">-</td>
-                    <td id="ai2-status">-</td>
-                </tr>
-                <tr>
-                    <td>AO-0 (回讀)</td>
-                    <td id="ao0-raw">-</td>
-                    <td id="ao0-val">-</td>
-                    <td>Normal</td>
-                </tr>
-            </tbody>
-        </table>
+        <div class="card">
+            <h2>EPT1 (熱質式流量計)</h2>
+            <table>
+                <thead><tr><th>項目</th><th>數值</th></tr></thead>
+                <tbody id="tb-ept1">
+                    <tr><td>流體溫度</td><td><span class="value-text" id="ept-temp">-</span> <span class="unit">°C</span></td></tr>
+                    <tr><td>流速</td><td><span class="value-text" id="ept-flow">-</span> <span class="unit">cm/s</span></td></tr>
+                </tbody>
+            </table>
+        </div>
 
-        <div style="margin-top: 20px;">
-            <h3>AO-0 控制</h3>
-            <div class="control-panel">
-                <label>設定角度 (0~90°): </label>
-                <input type="number" id="ao-input" min="0" max="90" step="0.1" placeholder="45.0">
-                <button onclick="sendAO()">寫入</button>
+        <div class="card">
+            <h2>ADAM-6024 (AI / AO)</h2>
+            <table>
+                <thead><tr><th>類型</th><th>數值</th><th>狀態</th></tr></thead>
+                <tbody id="tb-6024">
+                    <tr><td>AI-0 (壓力)</td><td id="ai0-val">-</td><td id="ai0-st">-</td></tr>
+                    <tr><td>AI-1 (壓力)</td><td id="ai1-val">-</td><td id="ai1-st">-</td></tr>
+                    <tr><td>AI-2 (角度)</td><td id="ai2-val">-</td><td id="ai2-st">-</td></tr>
+                    <tr>
+                        <td>AO-0 (回讀)</td>
+                        <td id="ao0-val">-</td>
+                        <td>
+                            <div class="input-group">
+                                <input type="number" id="ao-in" placeholder="45" min="0" max="90" step="0.1">
+                                <button onclick="setAO()">寫入</button>
+                            </div>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="card full-width">
+            <h2>ADAM-6052 (DIO & Counter)</h2>
+            <div class="flex-row">
+                <div class="flex-col">
+                    <table>
+                        <thead><tr><th>DI 通道</th><th>計數 (Raw)</th><th>轉速 (RPM)</th></tr></thead>
+                        <tbody id="tb-6052-cnt"></tbody>
+                    </table>
+                </div>
+                <div class="flex-col">
+                    <table>
+                        <thead><tr><th>IO 通道</th><th>狀態 / 控制</th></tr></thead>
+                        <tbody id="tb-6052-io">
+                            <tr><td>DI 5</td><td><span id="di5-led" class="led"></span> <span style="font-size:0.8em; margin-left:5px;">Input</span></td></tr>
+                            <tr><td>DI 6</td><td><span id="di6-led" class="led"></span> <span style="font-size:0.8em; margin-left:5px;">Input</span></td></tr>
+                            <tr><td>DI 7</td><td><span id="di7-led" class="led"></span> <span style="font-size:0.8em; margin-left:5px;">Input</span></td></tr>
+                            <tr><td>DO 0</td><td><label class="switch"><input type="checkbox" id="do0-sw" onchange="setDO(0)"><span class="slider"></span></label></td></tr>
+                            <tr><td>DO 1</td><td><label class="switch"><input type="checkbox" id="do1-sw" onchange="setDO(1)"><span class="slider"></span></label></td></tr>
+                            <tr><td>DO 2</td><td><label class="switch"><input type="checkbox" id="do2-sw" onchange="setDO(2)"><span class="slider"></span></label></td></tr>
+                        </tbody>
+                    </table>
+                </div>
             </div>
+        </div>
+
+        <div class="card full-width">
+            <h2>M-7088D (PWM 控制)</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width: 10%">CH</th>
+                        <th style="width: 15%">啟動 (Start)</th>
+                        <th style="width: 35%">Duty Cycle (0~100%)</th>
+                        <th style="width: 40%">Frequency (Hz)</th>
+                    </tr>
+                </thead>
+                <tbody id="tb-7088">
+                    </tbody>
+            </table>
         </div>
     </div>
 </div>
 
 <script>
-    let ws;
-    const wsStatusElem = document.getElementById("ws-status");
-    const status6015Elem = document.getElementById("status-6015");
-    const status6024Elem = document.getElementById("status-6024");
+    const ws = new WebSocket("ws://" + location.host + "/ws");
+    let isUserInteracting = false; // 防止開關與後端數據打架
 
-    function connect() {
-        ws = new WebSocket("ws://" + window.location.host + "/ws");
-
-        ws.onopen = function() {
-            wsStatusElem.textContent = "Online";
-            wsStatusElem.className = "status-badge connected";
-        };
-
-        ws.onmessage = function(event) {
-            const msg = JSON.parse(event.data);
-            if (msg.type === "update") {
-                updateUI(msg);
-            }
-        };
-
-        ws.onclose = function() {
-            wsStatusElem.textContent = "Offline";
-            wsStatusElem.className = "status-badge disconnected";
-            
-            // 系統斷線時，設備也顯示離線
-            updateDeviceStatus(status6015Elem, false);
-            updateDeviceStatus(status6024Elem, false);
-            
-            setTimeout(connect, 2000);
-        };
-    }
-
-    function updateDeviceStatus(element, isOnline) {
-        if (isOnline) {
-            element.textContent = "Online";
-            element.className = "status-badge connected";
-        } else {
-            element.textContent = "Offline";
-            element.className = "status-badge disconnected";
+    // 初始化 M-7088D 表格
+    function init7088Table() {
+        let html = "";
+        for(let i=0; i<5; i++) {
+            html += `
+            <tr>
+                <td><strong>PWM ${i}</strong></td>
+                <td>
+                    <label class="switch">
+                        <input type="checkbox" id="pwm${i}-sw" onchange="setPwmStart(${i})">
+                        <span class="slider"></span>
+                    </label>
+                </td>
+                <td>
+                    <div style="margin-bottom:4px;"><span class="value-text" id="pwm${i}-duty-val">--</span> <span class="unit">%</span></div>
+                    <div class="input-group">
+                        <input type="number" id="pwm${i}-duty-in" step="0.1" min="0" max="100" placeholder="50.0">
+                        <button onclick="setPwmDuty(${i})">Set</button>
+                    </div>
+                </td>
+                <td>
+                    <div style="margin-bottom:4px;"><span class="value-text" id="pwm${i}-freq-val">--</span> <span class="unit">Hz</span></div>
+                    <div class="input-group">
+                        <input type="number" id="pwm${i}-freq-in" min="1" placeholder="1000">
+                        <button onclick="setPwmFreq(${i})">Set</button>
+                    </div>
+                </td>
+            </tr>`;
         }
+        document.getElementById("tb-7088").innerHTML = html;
     }
+    init7088Table();
 
-    function updateUI(data) {
-        document.getElementById("update-time").textContent = data.timestamp;
+    // WebSocket 訊息處理
+    ws.onmessage = (e) => {
+        const d = JSON.parse(e.data);
+        if(d.type !== "update") return;
 
-        // 更新 Header 的設備連線燈號
-        updateDeviceStatus(status6015Elem, data.status_6015);
-        updateDeviceStatus(status6024Elem, data.status_6024);
+        document.getElementById("time").innerText = d.timestamp;
 
-        // 1. 更新 6015 表格 (只有在連線時更新，或者顯示斷線狀態)
-        const tbody15 = document.getElementById("table-6015");
-        tbody15.innerHTML = ""; 
-        if (data.status_6015 && data.data_6015) {
-            data.data_6015.forEach(ch => {
-                let statusClass = ch.IsBurnout ? "alert" : "normal";
-                let statusText = ch.IsBurnout ? "Open Loop" : "Normal";
-                let tempText = ch.IsBurnout ? "--" : ch.Temperature.toFixed(2);
-                
-                let row = `<tr>
-                    <td>Ch ${ch.ID + 1}</td>
-                    <td>${tempText}</td>
-                    <td class="${statusClass}">${statusText}</td>
+        // 更新狀態燈號
+        updateStatus("st-6015", d.status_6015);
+        updateStatus("st-6024", d.status_6024);
+        updateStatus("st-6052", d.status_6052);
+        updateStatus("st-7088", d.status_7088);
+        updateStatus("st-ths17", d.status_ths17);
+        updateStatus("st-ept1", d.status_ept1);
+
+        // 1. ADAM-6015
+        if(d.data_6015) {
+            let html = "";
+            d.data_6015.forEach(ch => {
+                html += `<tr>
+                    <td>Ch ${ch.ID+1}</td>
+                    <td class="value-text">${ch.IsBurnout ? '--' : ch.Temperature.toFixed(2)} <span class="unit">°C</span></td>
+                    <td style="color:${ch.IsBurnout?'red':'green'}">${ch.IsBurnout?'斷線':'正常'}</td>
                 </tr>`;
-                tbody15.innerHTML += row;
             });
-        } else {
-            tbody15.innerHTML = `<tr><td colspan="3" style="text-align:center; color:red;">設備連線中斷</td></tr>`;
+            document.getElementById("tb-6015").innerHTML = html;
         }
 
-        // 2. 更新 6024 數值
-        if (data.status_6024 && data.data_6024) {
-            const d = data.data_6024;
-            const updateRow = (prefix, raw, val, status, unit) => {
-                document.getElementById(prefix + "-raw").textContent = raw;
-                document.getElementById(prefix + "-val").textContent = val.toFixed(2) + " " + unit;
-                const stElem = document.getElementById(prefix + "-status");
-                stElem.textContent = status;
-                stElem.className = (status === "Disconnected") ? "alert" : "normal";
-            };
+        // 2. THS17
+        if(d.data_ths17) {
+            document.getElementById("ths-temp").innerText = d.data_ths17.Temperature.toFixed(1);
+            document.getElementById("ths-humi").innerText = d.data_ths17.Humidity.toFixed(1);
+        }
 
-            updateRow("ai0", d.AI0Raw, d.AI0Pressure, d.AI0Status, "Pa");
-            updateRow("ai1", d.AI1Raw, d.AI1Pressure, d.AI1Status, "Pa");
-            updateRow("ai2", d.AI2Raw, d.AI2Angle, d.AI2Status, "°");
-            
-            document.getElementById("ao0-raw").textContent = d.AO0Raw;
-            document.getElementById("ao0-val").textContent = d.AO0Angle.toFixed(2) + "°";
+        // 3. EPT1
+        if(d.data_ept1) {
+            document.getElementById("ept-temp").innerText = d.data_ept1.Temperature.toFixed(1);
+            document.getElementById("ept-flow").innerText = d.data_ept1.FlowVelocity.toFixed(1);
+        }
+
+        // 4. ADAM-6024
+        if(d.data_6024) {
+            const d24 = d.data_6024;
+            setTxt("ai0-val", d24.AI0Pressure.toFixed(1) + " Pa"); setTxt("ai0-st", d24.AI0Status);
+            setTxt("ai1-val", d24.AI1Pressure.toFixed(1) + " Pa"); setTxt("ai1-st", d24.AI1Status);
+            setTxt("ai2-val", d24.AI2Angle.toFixed(1) + "°");      setTxt("ai2-st", d24.AI2Status);
+            setTxt("ao0-val", d24.AO0Angle.toFixed(1) + "°");
+        }
+
+        // 5. ADAM-6052
+        if(d.data_6052) {
+            const d52 = d.data_6052;
+            let cntHtml = "";
+            for(let i=0; i<5; i++) {
+                cntHtml += `<tr><td>DI ${i}</td><td class="value-text">${d52.Counters[i]}</td><td class="value-text">${d52.RPMs[i].toFixed(1)}</td></tr>`;
+            }
+            document.getElementById("tb-6052-cnt").innerHTML = cntHtml;
+
+            setLed("di5-led", d52.DIs[0]);
+            setLed("di6-led", d52.DIs[1]);
+            setLed("di7-led", d52.DIs[2]);
+
+            if(!isUserInteracting) {
+                document.getElementById("do0-sw").checked = d52.DOs[0];
+                document.getElementById("do1-sw").checked = d52.DOs[1];
+                document.getElementById("do2-sw").checked = d52.DOs[2];
+            }
+        }
+
+        // 6. M-7088D
+        if(d.data_7088) {
+            const d7088 = d.data_7088;
+            for(let i=0; i<5; i++) {
+                if(!isUserInteracting) {
+                    document.getElementById(`pwm${i}-sw`).checked = d7088.IsRunning[i];
+                }
+                document.getElementById(`pwm${i}-duty-val`).innerText = d7088.DutyCycles[i].toFixed(1);
+                document.getElementById(`pwm${i}-freq-val`).innerText = d7088.Frequencies[i];
+            }
+        }
+    };
+
+    // 工具函式
+    function updateStatus(id, online) {
+        const el = document.getElementById(id);
+        if (online) {
+            el.className = "status-badge connected";
+            el.innerText = "On";
         } else {
-            // 清空或顯示斷線
-            ["ai0", "ai1", "ai2", "ao0"].forEach(prefix => {
-                document.getElementById(prefix + "-val").textContent = "--";
-            });
+            el.className = "status-badge disconnected";
+            el.innerText = "Off";
         }
     }
 
-    function sendAO() {
-        const input = document.getElementById("ao-input");
-        const val = parseFloat(input.value);
-        if (isNaN(val) || val < 0 || val > 90) {
-            alert("請輸入有效角度");
-            return;
-        }
-        ws.send(JSON.stringify({ action: "set_ao", value: val }));
+    function setTxt(id, val) { 
+        document.getElementById(id).innerHTML = `<span class="value-text">${val}</span>`; 
+        // 若 val 包含單位，樣式會套用到整串，這裡簡單處理
+    }
+    
+    function setLed(id, on) { 
+        document.getElementById(id).className = "led " + (on ? "on" : ""); 
     }
 
-    connect();
+    // --- 控制指令 ---
+
+    function setAO() {
+        const val = parseFloat(document.getElementById("ao-in").value);
+        if(!isNaN(val)) ws.send(JSON.stringify({action:"set_ao", value: val}));
+    }
+
+    function setDO(ch) {
+        isUserInteracting = true;
+        const state = document.getElementById(`do${ch}-sw`).checked;
+        ws.send(JSON.stringify({action:"set_do", channel: ch, state: state}));
+        setTimeout(() => isUserInteracting = false, 1000);
+    }
+
+    function setPwmStart(ch) {
+        isUserInteracting = true;
+        const state = document.getElementById(`pwm${ch}-sw`).checked;
+        ws.send(JSON.stringify({action: "set_pwm_start", channel: ch, state: state}));
+        setTimeout(() => isUserInteracting = false, 1000);
+    }
+
+    function setPwmDuty(ch) {
+        const val = parseFloat(document.getElementById(`pwm${ch}-duty-in`).value);
+        if(isNaN(val) || val < 0 || val > 100) { alert("請輸入 0~100"); return; }
+        ws.send(JSON.stringify({action: "set_pwm_duty", channel: ch, value: val}));
+    }
+
+    function setPwmFreq(ch) {
+        const val = parseInt(document.getElementById(`pwm${ch}-freq-in`).value);
+        if(isNaN(val) || val <= 0) { alert("請輸入有效頻率"); return; }
+        ws.send(JSON.stringify({action: "set_pwm_freq", channel: ch, value32: val}));
+    }
 </script>
 
 </body>
